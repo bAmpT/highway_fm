@@ -438,8 +438,15 @@ def train(args: argparse.Namespace) -> None:
                     f"lap_t10={val_metrics.get('sharpness/lap_ratio_t10', 0.0):.2f})"
                 )
 
-                if val_metrics["loss"] < best_val_loss:
-                    best_val_loss = val_metrics["loss"]
+                val_score = (
+                    val_metrics["loss_images"]
+                    + val_metrics["loss_states"]
+                    + val_metrics["loss_reward"]
+                    - 0.01 * val_metrics["done_f1"]
+                )
+                epoch_record["val/best_score"] = val_score
+                if val_score < best_val_loss:
+                    best_val_loss = val_score
                     torch.save(model.state_dict(), best_ckpt_path)
                     shutil.copy2(best_ckpt_path, args.save_path)
                     msg += " [BEST]"

@@ -20,10 +20,10 @@ class WorldSurface(pygame.Surface):
     """A pygame Surface implementing a local coordinate system so that we can move and zoom in the displayed area."""
 
     BLACK = (0, 0, 0)
-    GREY = (0, 0, 0)
+    GREY = (100, 100, 100)
     GREEN = (50, 200, 0)
     YELLOW = (200, 200, 0)
-    WHITE = (255, 0, 0)
+    WHITE = (255, 255, 255)
     INITIAL_SCALING = 5.5
     INITIAL_CENTERING = [0.5, 0.5]
     SCALING_FACTOR = 1.3

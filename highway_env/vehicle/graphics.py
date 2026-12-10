@@ -15,10 +15,10 @@ if TYPE_CHECKING:
 
 
 class VehicleGraphics(object):
-    RED = (255, 255, 255)
-    GREEN = (0, 0, 255)
-    BLUE = (0, 200, 0)
-    YELLOW = (0, 0, 255)
+    RED = (255, 100, 100)
+    GREEN = (50, 200, 0)
+    BLUE = (100, 200, 255)
+    YELLOW = (200, 200, 0)
     BLACK = (60, 60, 60)
     PURPLE = (200, 0, 150)
     DEFAULT_COLOR = YELLOW
