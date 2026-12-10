@@ -179,7 +179,7 @@ class ForwardModel(nn.Module):
         
         return pred_image, pred_state, pred_done, pred_reward
     
-    def inference(self, sample, action=None, n_steps=10):
+    def inference(self, sample, action=None, n_steps=10, latent_std: float = 1.0):
         images, states, actions = sample["images"][:, :self.n_inputs], sample["states"][:, :self.n_inputs], sample["actions"]
         pred_images, pred_states, pred_dones, pred_rewards = [], [], [], []
         batch_size = images.shape[0]
@@ -197,7 +197,7 @@ class ForwardModel(nn.Module):
             else:
                 actions_ = torch.full_like(actions[:, [0]], int(action))
                 
-            z = torch.empty(batch_size, self.n_latent, device=images.device).normal_(0.0, 0.1)
+            z = torch.empty(batch_size, self.n_latent, device=images.device).normal_(0.0, latent_std)
             pred_image, pred_state, pred_done, pred_reward = self.forward_step(states, images, actions_, z=z)
             states = torch.cat([states[:, 1:self.n_inputs], pred_state.unsqueeze(1)], dim=1)
             images = torch.cat([images[:, 1:self.n_inputs], pred_image.unsqueeze(1)], dim=1)
