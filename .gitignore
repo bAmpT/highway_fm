@@ -1,0 +1,19 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / environments
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Datasets, checkpoints, and run outputs
+/data/
+/models/
+/images/
+/wandb/
+
+# IDE
+.vscode/
