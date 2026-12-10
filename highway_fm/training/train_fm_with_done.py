@@ -30,31 +30,28 @@ model.train()
 
 opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
 
-def to_device(batch, device):
-    return {k: v.to(device) for k, v in batch.items()}
-
 for epoch_ndx in range(n_epochs):
     for batch_ndx, sample in enumerate(loader):
         opt.zero_grad()
         sample = to_device(sample, DEVICE)
         
-        start_idx = torch.randint(0, 20-3, (1,))
+        start_idx = int(torch.randint(0, 20 - 3, (1,)).item())
         pred_images, pred_states, pred_dones = model.forward_step(
-            sample["states"][:,start_idx:start_idx+3], 
-            sample["images"][:,start_idx:start_idx+3], 
-            sample["actions"][:,[start_idx+3]]
+            sample["states"][:, start_idx:start_idx + 3],
+            sample["images"][:, start_idx:start_idx + 3],
+            sample["actions"][:, [start_idx + 3]],
         )
-        gt_images, gt_states, gt_dones = \
-            sample["images"][:, start_idx+3][:,0], \
-            sample["states"][:, start_idx+3][:,0], \
-            sample["done"][:, start_idx+3][:,[0]].float()
+        gt_images, gt_states, gt_dones = (
+            sample["images"][:, start_idx + 3],
+            sample["states"][:, start_idx + 3],
+            sample["done"][:, [start_idx + 3]].float(),
+        )
               
         loss_images = F.mse_loss(pred_images, gt_images, reduction='mean')
         loss_states = F.mse_loss(pred_states, gt_states, reduction='mean')
         loss_dones = F.binary_cross_entropy_with_logits(pred_dones, gt_dones)
         loss = loss_images + loss_states + loss_dones
         
-        #nn.utils.clip_grad_norm_(max_norm=1.0, parameters=model.parameters())
         loss.backward()
         opt.step()
         
@@ -70,10 +67,11 @@ for epoch_ndx in range(n_epochs):
                 done = torch.sigmoid(pred_dones[0, i]).item()
                 path = f"images/inference/{epoch_ndx}_{batch_ndx}"
                 os.makedirs(path, exist_ok=True)
-                plt.imsave(f"{path}/pred_step={i}_action={action}_done={done:.2f}.png", pred_images[0, i].permute(1,2,0).detach().cpu().numpy()[:,:,2])
+                plt.imsave(f"{path}/pred_step={i}_action={action}_done={done:.2f}.png", pred_images[0, i].clamp(0, 1).permute(1, 2, 0).detach().cpu().numpy())
             model.train()
-            
-torch.save(model.state_dict(), "models/forward_model_with_done_tmp.pth")
+
+os.makedirs("data/models", exist_ok=True)
+torch.save(model.state_dict(), "data/models/forward_model_with_done_tmp.pth")
 
 
 # ACTIONS_ALL = {

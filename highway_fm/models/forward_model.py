@@ -29,7 +29,7 @@ class ResidualUpsampling(nn.Module):
         if isinstance(size, int):
             self.up_sampling = nn.Upsample(scale_factor=(float(size), float(size)))
         else:
-            self.up_sampling = nn.Upsample(size=float(size))
+            self.up_sampling = nn.Upsample(size=size)
         self.output_conv = nn.Conv2d(input_channel, output_channel, kernel_size=(3, 3),
                                      padding='same')
         self.activation_1 = nn.ReLU()   # PReLU
@@ -161,38 +161,45 @@ class ForwardModel(nn.Module):
         return pred_image, pred_state
     
     def inference(self, sample, action=None, n_steps=10):
-        images, states, actions =  sample["images"][:, :self.n_inputs], sample["states"][:, :self.n_inputs], sample["actions"]
+        images, states, actions = sample["images"][:, :self.n_inputs], sample["states"][:, :self.n_inputs], sample["actions"]
         pred_images, pred_states = [], []
-        
+
         for i in range(n_steps):
-            if type(action) == int:
+            if isinstance(action, int):
                 actions_ = torch.full_like(actions[:, [0]], action)
+            elif isinstance(action, torch.Tensor):
+                actions_ = action.to(actions.device).long()
+                if actions_.ndim == 1:
+                    actions_ = actions_.unsqueeze(1)
             elif action is None:
-                actions_ = actions[:, [i]]
-                
+                step_idx = min(i + self.n_inputs, actions.shape[1] - 1)
+                actions_ = actions[:, [step_idx]]
+            else:
+                actions_ = torch.full_like(actions[:, [0]], int(action))
+
             pred_image, pred_state = self.forward_step(states, images, actions_)
-            states = torch.cat([states[:,1:self.n_inputs], pred_state.unsqueeze(1)], dim=1)
-            images = torch.cat([images[:,1:self.n_inputs], pred_image.unsqueeze(1)], dim=1)
+            states = torch.cat([states[:, 1:self.n_inputs], pred_state.unsqueeze(1)], dim=1)
+            images = torch.cat([images[:, 1:self.n_inputs], pred_image.unsqueeze(1)], dim=1)
             pred_images.append(pred_image)
             pred_states.append(pred_state)
-        
+
         return torch.stack(pred_images, dim=1), torch.stack(pred_states, dim=1)
-    
+
     def forward(self, sample):
         states, actions, images = sample["states"], sample["actions"], sample["images"]
         pred_images, pred_states = [], []
         gt_images, gt_states = [], []
-        
+
         n_steps = states.shape[1]
-        for i in range(0, n_steps-self.n_inputs):
+        for i in range(0, n_steps - self.n_inputs):
             pred_image, pred_state = self.forward_step(
-                states[:,i:i+self.n_inputs], 
-                images[:,i:i+self.n_inputs], 
-                actions[:,[i]]
+                states[:, i:i + self.n_inputs],
+                images[:, i:i + self.n_inputs],
+                actions[:, [i + self.n_inputs]],
             )
             pred_images.append(pred_image)
             pred_states.append(pred_state)
-            gt_images.append(images[:,i+self.n_inputs])
-            gt_states.append(states[:,i+self.n_inputs])
-            
+            gt_images.append(images[:, i + self.n_inputs])
+            gt_states.append(states[:, i + self.n_inputs])
+
         return torch.stack(pred_images, dim=1), torch.stack(pred_states, dim=1), torch.stack(gt_images, dim=1), torch.stack(gt_states, dim=1)

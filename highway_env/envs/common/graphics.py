@@ -32,7 +32,7 @@ class EnvViewer(object):
         # instruction allows the drawing to be done on surfaces without
         # handling a screen display, useful for e.g. cloud computing
         if not self.offscreen:
-            self.screen = pygame.display.set_mode([self.config["screen_height"], self.config["screen_width"]])
+            self.screen = pygame.display.set_mode([self.config["screen_width"], self.config["screen_height"]])
         self.sim_surface = WorldSurface(panel_size, 0, pygame.Surface(panel_size))
         self.sim_surface.scaling = self.config.get("scaling", self.sim_surface.INITIAL_SCALING)
         self.sim_surface.centering_position = self.config.get("centering_position", self.sim_surface.INITIAL_CENTERING)
@@ -128,15 +128,7 @@ class EnvViewer(object):
         ObservationGraphics.display(self.env.observation_type, self.sim_surface)
 
         if not self.offscreen:
-            if self.env.vehicle is not None:
-                rotated_surface = pygame.surface.Surface((self.config["screen_width"], self.config["screen_height"]))
-                rotated_surface.fill(self.sim_surface.GREY)
-                origin_pos = (self.config["screen_width"]*self.sim_surface.centering_position[0], self.config["screen_height"]*self.sim_surface.centering_position[1])
-                self.blit_rotate(rotated_surface, self.sim_surface, origin_pos, self.env.vehicle.heading * 180 / np.pi, origin_pos=origin_pos)
-                rotated_surface = pygame.transform.rotate(rotated_surface, 90)
-                self.screen.blit(rotated_surface, (0, 0))
-            else:
-                self.screen.blit(self.sim_surface, (0, 0))
+            self.screen.blit(self.sim_surface, (0, 0))
             if self.env.config["real_time_rendering"]:
                 self.clock.tick(self.env.config["simulation_frequency"])
             pygame.display.flip()
@@ -152,22 +144,7 @@ class EnvViewer(object):
         OpenAI gym's channel convention is H x W x C
         """
         surface = self.screen if self.config["render_agent"] and not self.offscreen else self.sim_surface
-        
-        if self.observer_vehicle is not None:
-            rotated_surface = pygame.surface.Surface((self.config["screen_width"], self.config["screen_height"]))
-            rotated_surface.fill(self.sim_surface.GREY)
-            origin_pos = (self.config["screen_width"]*self.sim_surface.centering_position[0], self.config["screen_height"]*self.sim_surface.centering_position[1])
-            self.blit_rotate(rotated_surface, surface, origin_pos, self.observer_vehicle.heading * 180 / np.pi, origin_pos=origin_pos)
-            
-        elif self.env.vehicle is not None:
-            rotated_surface = pygame.surface.Surface((self.config["screen_width"], self.config["screen_height"]))
-            rotated_surface.fill(self.sim_surface.GREY)
-            origin_pos = (self.config["screen_width"]*self.sim_surface.centering_position[0], self.config["screen_height"]*self.sim_surface.centering_position[1])
-            self.blit_rotate(rotated_surface, surface, origin_pos, self.env.vehicle.heading * 180 / np.pi, origin_pos=origin_pos)
-        
-        rotated_surface = pygame.transform.rotate(rotated_surface, 90)
-        
-        data = pygame.surfarray.array3d(rotated_surface)  # in W x H x C channel convention
+        data = pygame.surfarray.array3d(surface)  # in W x H x C channel convention
         return np.moveaxis(data, 0, 1)
 
     def window_position(self) -> np.ndarray:

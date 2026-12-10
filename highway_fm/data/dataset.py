@@ -160,7 +160,7 @@ class SampleDataset(Dataset):
                 meminit=False,
             )
 
-    def __getitem__(self, index: int) -> Dict[str, torch.Tensor]:
+    def __getitem__(self, index: int) -> Dict[str, Union[np.ndarray, torch.Tensor]]:
         if index < 0 or index >= self._length:
             raise IndexError(f"Index {index} out of range for dataset of length {self._length}")
 

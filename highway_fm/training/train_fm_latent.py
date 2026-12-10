@@ -31,38 +31,32 @@ model.train()
 
 opt = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=0.0001)
 
-def to_device(batch, device):
-    return {k: v.to(device) for k, v in batch.items()}
-
 for epoch_ndx in range(n_epochs):
     for batch_ndx, sample in enumerate(loader):
         opt.zero_grad()
         sample = to_device(sample, DEVICE)
         
-        start_idx = torch.randint(0, 20-3-1, (1,))
-        
-        z, kld_loss = model.get_latent(
-            sample["images"][:,start_idx:start_idx+3], 
-            sample["images"][:, start_idx+3],
-            latent_dropout=0.5
+        start_idx = int(torch.randint(0, 20 - 3, (1,)).item())
+        (pred_images, pred_states, pred_dones, pred_rewards), kld_loss = model.forward_step(
+            sample["states"][:, start_idx:start_idx + 3],
+            sample["images"][:, start_idx:start_idx + 3],
+            sample["actions"][:, [start_idx + 3]],
+            target_image=sample["images"][:, [start_idx + 3]],
+            latent_dropout=0.5,
         )
-        pred_images, pred_states, pred_dones = model.forward_step(
-            sample["states"][:,start_idx:start_idx+3], 
-            sample["images"][:,start_idx:start_idx+3], 
-            sample["actions"][:,[start_idx+3]],
-            z
+        gt_images, gt_states, gt_dones, gt_rewards = (
+            sample["images"][:, start_idx + 3],
+            sample["states"][:, start_idx + 3],
+            sample["done"][:, [start_idx + 3]].float(),
+            sample["reward"][:, [start_idx + 3]].float(),
         )
-        gt_images, gt_states, gt_dones = \
-            sample["images"][:, start_idx+3][:,0], \
-            sample["states"][:, start_idx+3][:,0], \
-            sample["done"][:, start_idx+3][:,[0]].float()
               
         loss_images = F.mse_loss(pred_images, gt_images, reduction='mean')
         loss_states = F.mse_loss(pred_states, gt_states, reduction='mean')
         loss_dones = F.binary_cross_entropy_with_logits(pred_dones, gt_dones)
-        loss = loss_images + loss_states + loss_dones + kld_loss
+        loss_rewards = F.mse_loss(pred_rewards, gt_rewards, reduction='mean')
+        loss = loss_images + loss_states + loss_dones + loss_rewards + 1e-6 * kld_loss
         
-        #nn.utils.clip_grad_norm_(max_norm=1.0, parameters=model.parameters())
         loss.backward()
         opt.step()
         
@@ -72,16 +66,17 @@ for epoch_ndx in range(n_epochs):
             model.eval()
             select_action = torch.randint(0, 5, (1,)).item()
             with torch.no_grad():
-                pred_images, pred_states, pred_dones = model.inference(sample, action=select_action, n_steps=50)
+                pred_images, pred_states, pred_dones, _ = model.inference(sample, action=select_action, n_steps=50)
             for i in range(pred_images.shape[1]):
                 action = select_action
                 done = torch.sigmoid(pred_dones[0, i]).item()
                 path = f"images/inference_latent/{epoch_ndx}/{batch_ndx}"
                 os.makedirs(path, exist_ok=True)
-                plt.imsave(f"{path}/pred_step={i}_action={action}_done={done:.2f}.png", pred_images[0, i].permute(1,2,0).detach().cpu().numpy()[:,:,2])
+                plt.imsave(f"{path}/pred_step={i}_action={action}_done={done:.2f}.png", pred_images[0, i].clamp(0, 1).permute(1, 2, 0).detach().cpu().numpy())
             model.train()
-            
-torch.save(model.state_dict(), "models/forward_model_latent_tmp.pth")
+
+os.makedirs("data/models", exist_ok=True)
+torch.save(model.state_dict(), "data/models/forward_model_latent_tmp.pth")
 
 
 # ACTIONS_ALL = {

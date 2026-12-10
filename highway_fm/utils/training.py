@@ -39,14 +39,15 @@ def get_lr(it, warmup_iters, lr_decay_iters, learning_rate, min_lr):
 
 
 def grad_norm(net):
-    total_norm = 0
+    total_norm = None
     for p in net.parameters():
         if p.grad is None:
-            pass #pdb.set_trace()
+            continue
         param_norm = p.grad.data.norm(2)
-        total_norm += param_norm ** 2
-    total_norm = total_norm ** (1. / 2)
-    return total_norm
+        total_norm = param_norm ** 2 if total_norm is None else total_norm + param_norm ** 2
+    if total_norm is None:
+        return torch.tensor(0.0)
+    return total_norm ** 0.5
 
 def log_grad_norms(module, norm_type, group_separator: str = "/"):
     """Compute each parameter's gradient's norm and their overall norm.

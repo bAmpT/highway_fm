@@ -163,6 +163,7 @@ class ForwardModel(nn.Module):
         state = self.state_encoder(states.contiguous().view(B, -1))
         action = self.action_encoder(self.one_hot(action))
         image = self.img_encoder(images)
+        kld_loss = None
         
         if z is None:
             assert target_image is not None, "target image is required for training"
@@ -185,27 +186,33 @@ class ForwardModel(nn.Module):
         pred_image = torch.sigmoid(pred_image + images[:, -1])
         pred_state = torch.clamp(pred_state + states[:, -1], min=-6, max=6)
         
-        if target_image is not None:
+        if kld_loss is not None:
             return (pred_image, pred_state, pred_done, pred_reward), kld_loss
         
         return pred_image, pred_state, pred_done, pred_reward
     
     def inference(self, sample, action=None, n_steps=10):
-        images, states, actions =  sample["images"][:, :self.n_inputs], sample["states"][:, :self.n_inputs], sample["actions"]
+        images, states, actions = sample["images"][:, :self.n_inputs], sample["states"][:, :self.n_inputs], sample["actions"]
         pred_images, pred_states, pred_dones, pred_rewards = [], [], [], []
         batch_size = images.shape[0]
         
         for i in range(n_steps):
-            if type(action) == int:
+            if isinstance(action, int):
                 actions_ = torch.full_like(actions[:, [0]], action)
+            elif isinstance(action, torch.Tensor):
+                actions_ = action.to(actions.device).long()
+                if actions_.ndim == 1:
+                    actions_ = actions_.unsqueeze(1)
             elif action is None:
-                actions_ = actions[:, [i]]
+                step_idx = min(i + self.n_inputs, actions.shape[1] - 1)
+                actions_ = actions[:, [step_idx]]
+            else:
+                actions_ = torch.full_like(actions[:, [0]], int(action))
                 
-            z = torch.randn(batch_size, self.n_latent).to(images.device)
-            z.normal_(0.0, 0.1)
+            z = torch.empty(batch_size, self.n_latent, device=images.device).normal_(0.0, 0.1)
             pred_image, pred_state, pred_done, pred_reward = self.forward_step(states, images, actions_, z=z)
-            states = torch.cat([states[:,1:self.n_inputs], pred_state.unsqueeze(1)], dim=1)
-            images = torch.cat([images[:,1:self.n_inputs], pred_image.unsqueeze(1)], dim=1)
+            states = torch.cat([states[:, 1:self.n_inputs], pred_state.unsqueeze(1)], dim=1)
+            images = torch.cat([images[:, 1:self.n_inputs], pred_image.unsqueeze(1)], dim=1)
             pred_images.append(pred_image)
             pred_states.append(pred_state)
             pred_dones.append(pred_done)
@@ -213,22 +220,30 @@ class ForwardModel(nn.Module):
             
         return torch.stack(pred_images, dim=1), torch.stack(pred_states, dim=1), torch.stack(pred_dones, dim=1), torch.stack(pred_rewards, dim=1)
     
-    def forward(self, sample, n_steps, start_idx, latent_dropout=0.0):            
+    def forward(self, sample, n_steps, start_idx, latent_dropout=0.0, autoregressive=False):
         pred_images, pred_states, pred_dones, pred_rewards = [], [], [], []
-                
+        start = int(start_idx)
+        total_kld_loss = torch.zeros(1, device=sample["states"].device)
+        states = sample["states"][:, start:start + self.n_inputs]
+        images = sample["images"][:, start:start + self.n_inputs]
+
         for i in range(0, n_steps):
-            index = i + start_idx
-            
-            states, images, target_image, actions = (
-                sample["states"][:,index:index+3], 
-                sample["images"][:,index:index+3],
-                sample["images"][:, [index+3]],
-                sample["actions"][:,[index+3]],
+            index = i + start
+            t = index + self.n_inputs
+            if not autoregressive:
+                states = sample["states"][:, index:t]
+                images = sample["images"][:, index:t]
+
+            target_image = sample["images"][:, [t]]
+            actions = sample["actions"][:, [t]]
+
+            (pred_image, pred_state, pred_done, pred_reward), kld_loss = self.forward_step(
+                states, images, actions, target_image=target_image, latent_dropout=latent_dropout,
             )
-            
-            (pred_image, pred_state, pred_done, pred_reward), kld_loss= self.forward_step(
-                states, images,actions, target_image=target_image, latent_dropout=latent_dropout,
-            )
+            total_kld_loss = total_kld_loss + kld_loss
+            if autoregressive:
+                states = torch.cat([states[:, 1:self.n_inputs], pred_state.unsqueeze(1)], dim=1)
+                images = torch.cat([images[:, 1:self.n_inputs], pred_image.unsqueeze(1)], dim=1)
             pred_images.append(pred_image)
             pred_states.append(pred_state)
             pred_dones.append(pred_done)
@@ -239,27 +254,26 @@ class ForwardModel(nn.Module):
             torch.stack(pred_states, dim=1), 
             torch.stack(pred_dones, dim=1), 
             torch.stack(pred_rewards, dim=1),
-        ),  kld_loss
+        ), total_kld_loss / max(n_steps, 1)
 
     def get_latent(self, state, image, target_image, latent_dropout=0.0):
-        kld_loss = torch.zeros(1).to(state.device)
+        kld_loss = torch.zeros(1, device=state.device)
         batch_size = state.shape[0]
         
         if random.random() < latent_dropout:
-            z = torch.randn(batch_size, self.n_latent).to(state.device)
+            z = torch.randn(batch_size, self.n_latent, device=state.device)
         else:
             h_x = image + state.view(image.size())             
             hz = h_x + target_image
     
             mu_logvar = self.latent_decoder(hz.view(batch_size, -1)).view(batch_size, 2, -1)
             mu = mu_logvar[:, 0]
-            logvar = mu_logvar[:, 1]
+            logvar = torch.clamp(mu_logvar[:, 1], min=-10, max=4)
             
             z = self.reparameterize(mu, logvar, True)
-            logvar = torch.clamp(logvar, max=4)  # this can go to inf when taking exp(), so clamp it
             
             kld = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp())
             kld /= batch_size
-            kld_loss += kld
+            kld_loss = kld_loss + kld
             
         return z, kld_loss

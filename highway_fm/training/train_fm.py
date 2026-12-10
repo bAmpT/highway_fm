@@ -30,35 +30,25 @@ model.train()
 
 opt = torch.optim.AdamW(model.parameters(), lr=1e-4)
 
-def to_device(batch, device):
-    return {k: v.to(device) for k, v in batch.items()}
-
 for epoch_ndx in range(n_epochs):
     for batch_ndx, sample in enumerate(loader):
         opt.zero_grad()
         sample = to_device(sample, DEVICE)
         
-        start_idx = torch.randint(0, 20-3, (1,))
+        start_idx = int(torch.randint(0, 20 - 3, (1,)).item())
         pred_images, pred_states = model.forward_step(
-            sample["states"][:,start_idx:start_idx+3], 
-            sample["images"][:,start_idx:start_idx+3], 
-            sample["actions"][:,[start_idx+3]]
+            sample["states"][:, start_idx:start_idx + 3],
+            sample["images"][:, start_idx:start_idx + 3],
+            sample["actions"][:, [start_idx + 3]],
         )
-        gt_images, gt_states = sample["images"][:, start_idx+3][:,0], sample["states"][:, start_idx+3][:,0]
-        # pred_images, pred_states, gt_images, gt_states = model(sample)
+        gt_images, gt_states = sample["images"][:, start_idx + 3], sample["states"][:, start_idx + 3]
         if torch.any(sample["done"] == True, dim=1).any():
             print("done")
-        
-        # pred_images = pred_images.view(-1,*pred_images.shape[2:])
-        # pred_states = pred_states.view(-1,*pred_states.shape[2:])
-        # gt_images = gt_images.view(-1,*gt_images.shape[2:])
-        # gt_states = gt_states.view(-1,*gt_states.shape[2:])
         
         loss_images = F.mse_loss(pred_images, gt_images, reduction='mean')
         loss_states = F.mse_loss(pred_states, gt_states, reduction='mean')
         loss = loss_images + loss_states
         
-        #nn.utils.clip_grad_norm_(max_norm=1.0, parameters=model.parameters())
         loss.backward()
         opt.step()
         
@@ -70,14 +60,14 @@ for epoch_ndx in range(n_epochs):
             with torch.no_grad():
                 pred_images, pred_states = model.inference(sample, action=select_action, n_steps=50)
             for i in range(pred_images.shape[1]):
-                # action = sample["actions"][0, [i]].item()
                 action = select_action
                 path = f"images/inference/{epoch_ndx}_{batch_ndx}"
                 os.makedirs(path, exist_ok=True)
-                plt.imsave(f"{path}/pred_{i}_{action}.png", pred_images[0, i].permute(1,2,0).detach().cpu().numpy()[:,:,2])
+                plt.imsave(f"{path}/pred_{i}_{action}.png", pred_images[0, i].clamp(0, 1).permute(1, 2, 0).detach().cpu().numpy())
             model.train()
-            
-torch.save(model.state_dict(), "models/forward_model_tmp.pth")
+
+os.makedirs("data/models", exist_ok=True)
+torch.save(model.state_dict(), "data/models/forward_model_tmp.pth")
 
 
 # ACTIONS_ALL = {
