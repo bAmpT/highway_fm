@@ -98,6 +98,26 @@ class TestModelsAndPlanner(unittest.TestCase):
         )
         self.assertIn(best_action, range(5))
 
+    def test_unet_all_vehicles_state_dim_25(self):
+        model = UNetFM(state_dim=25).eval()
+        sample = {
+            "states": torch.randn(2, 10, 25),
+            "images": torch.rand(2, 10, 3, 64, 288),
+            "actions": torch.randint(0, 5, (2, 10)),
+            "done": torch.zeros(2, 10, dtype=torch.bool),
+            "reward": torch.rand(2, 10),
+        }
+        (p_img, p_st, p_done, p_rew), kld = model(
+            sample, n_steps=4, start_idx=0, latent_dropout=0.0, autoregressive=True
+        )
+        self.assertEqual(p_st.shape, (2, 4, 25))
+        self.assertEqual(p_img.shape, (2, 4, 3, 64, 288))
+        best_action = cem_planner(
+            model, sample["states"][:1, :3], sample["images"][:1, :3],
+            action_size=5, action_repeat=2, horizon=3, population=10, selection=3, iterations=2,
+        )
+        self.assertIn(best_action, range(5))
+
 
 if __name__ == "__main__":
     unittest.main()

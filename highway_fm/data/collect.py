@@ -1,7 +1,7 @@
 import argparse
-from concurrent.futures import ProcessPoolExecutor
+import multiprocessing as mp
 import os
-from typing import List
+import time
 
 import gym
 import highway_env  # noqa: F401
@@ -10,7 +10,7 @@ import numpy as np
 from highway_fm.data.dataset import LMDBSampleWriter, Sample
 
 
-def _collect_worker(
+def _collect_worker_stream(
     worker_id: int,
     num_samples: int,
     n_actions: int,
@@ -18,7 +18,8 @@ def _collect_worker(
     screen_width: int,
     offscreen: bool,
     seed: int,
-) -> List[Sample]:
+    out_queue: "mp.Queue",
+) -> None:
     rng = np.random.default_rng(seed + worker_id)
     env = gym.make("highway-v0", disable_env_checker=True)
     env.configure({
@@ -32,9 +33,9 @@ def _collect_worker(
     })
     env.metadata["render_fps"] = 10
 
-    collected: List[Sample] = []
+    produced = 0
     try:
-        while len(collected) < num_samples:
+        while produced < num_samples:
             obs, info = env.reset(seed=int(rng.integers(0, 2**31 - 1)))
             reset = False
             step = 0
@@ -72,10 +73,10 @@ def _collect_worker(
 
             total_steps = len(states)
             for i in range(total_steps // n_actions):
-                if len(collected) >= num_samples:
+                if produced >= num_samples:
                     break
                 n = (i * n_actions) + (total_steps % n_actions)
-                collected.append(
+                out_queue.put(
                     Sample(
                         states=np.stack(states[n : n + n_actions]),
                         images=np.stack(images[n : n + n_actions]),
@@ -85,10 +86,10 @@ def _collect_worker(
                         reward=np.stack(rewards[n : n + n_actions]),
                     )
                 )
+                produced += 1
     finally:
         env.close()
-
-    return collected
+        out_queue.put(None)
 
 
 def collect_samples(
@@ -112,54 +113,57 @@ def collect_samples(
         npz_dir = os.path.join(data_dir, split)
         os.makedirs(npz_dir, exist_ok=True)
 
+    t0 = time.time()
     sample_index = 0
-    try:
-        if num_workers <= 1:
-            samples = _collect_worker(
-                worker_id=0,
-                num_samples=num_samples,
-                n_actions=n_actions,
-                screen_height=screen_height,
-                screen_width=screen_width,
-                offscreen=offscreen,
-                seed=seed,
-            )
-            batches = [samples]
-        else:
-            per_worker = [num_samples // num_workers] * num_workers
-            for i in range(num_samples % num_workers):
-                per_worker[i] += 1
-            with ProcessPoolExecutor(max_workers=num_workers) as executor:
-                futures = [
-                    executor.submit(
-                        _collect_worker,
-                        wid,
-                        count,
-                        n_actions,
-                        screen_height,
-                        screen_width,
-                        offscreen,
-                        seed,
-                    )
-                    for wid, count in enumerate(per_worker)
-                    if count > 0
-                ]
-                batches = [f.result() for f in futures]
+    num_workers = max(1, num_workers)
+    per_worker = [num_samples // num_workers] * num_workers
+    for i in range(num_samples % num_workers):
+        per_worker[i] += 1
+    active_counts = [(wid, count) for wid, count in enumerate(per_worker) if count > 0]
 
-        for batch in batches:
-            for sample in batch:
-                if sample_index >= num_samples:
-                    break
+    queue: mp.Queue = mp.Queue(maxsize=32)
+    procs = [
+        mp.Process(
+            target=_collect_worker_stream,
+            args=(wid, count, n_actions, screen_height, screen_width, offscreen, seed, queue),
+        )
+        for wid, count in active_counts
+    ]
+
+    try:
+        for p in procs:
+            p.start()
+
+        finished_workers = 0
+        while finished_workers < len(procs):
+            item = queue.get()
+            if item is None:
+                finished_workers += 1
+                continue
+            if sample_index < num_samples:
                 if writer is not None:
-                    writer.put(sample)
+                    writer.put(item)
                 else:
                     np.savez_compressed(
                         os.path.join(npz_dir, f"sample_{sample_index:04d}.npz"),
-                        sample=sample,
+                        sample=item,
                     )
                 sample_index += 1
-        print(f"Collected {sample_index} samples into {data_dir}/{split} ({output_format})")
+                if sample_index % 250 == 0 or sample_index == num_samples:
+                    dt = time.time() - t0
+                    print(
+                        f"Collected {sample_index}/{num_samples} samples in {dt:.1f}s "
+                        f"({sample_index / max(dt, 1e-6):.1f} samples/s)",
+                        flush=True,
+                    )
+
+        for p in procs:
+            p.join()
+        print(f"Done: {sample_index} samples saved to {data_dir}/{split} ({output_format})")
     finally:
+        for p in procs:
+            if p.is_alive():
+                p.terminate()
         if writer is not None:
             writer.close()
 

@@ -1,5 +1,7 @@
 # FIXME — Codebase Bug Review
 
+> **Status:** All 26 issues below have been fixed and verified with unit tests (`tests/test_dataset_lmdb.py`, `tests/test_models_and_planner.py`) and end-to-end training + CEM planning evaluation on `highway-v0`.
+
 This document lists bugs, crashes, and silent training/planning defects found during a review of `highway_fm`.
 
 ---

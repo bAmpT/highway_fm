@@ -123,12 +123,17 @@ def make_env(offscreen: bool = True) -> gym.Env:
     return env
 
 
+def extract_state(obs: np.ndarray, all_vehicles: bool) -> np.ndarray:
+    return obs.reshape(-1) if all_vehicles else obs[0]
+
+
 def init_context(
     env: gym.Env,
     transform: T.Compose,
     n_inputs: int,
     device: torch.device,
     seed: Optional[int] = None,
+    all_vehicles: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, float, int, bool]:
     obs, info = env.reset(seed=seed)
     states_list = []
@@ -141,7 +146,7 @@ def init_context(
     for _ in range(n_inputs):
         obs, reward, done, truncated, info = env.step(ACTIONS_ALL["IDLE"])
         img = env.render(mode="rgb_array")
-        states_list.append(obs[0])
+        states_list.append(extract_state(obs, all_vehicles))
         images_list.append(img)
         ep_return += float(reward)
         steps += 1
@@ -165,11 +170,12 @@ def run_policy_episode(
     action_repeat: int,
     device: torch.device,
     seed: int,
+    all_vehicles: bool = False,
     display=None,
     verbose: bool = False,
 ) -> Dict[str, float]:
     states, images, ep_return, steps, finished = init_context(
-        env, transform, n_inputs, device, seed=seed
+        env, transform, n_inputs, device, seed=seed, all_vehicles=all_vehicles
     )
     crashed = False
     speeds: List[float] = []
@@ -193,7 +199,7 @@ def run_policy_episode(
             steps += 1
             speeds.append(float(info.get("speed", 0.0)))
 
-            state_t = torch.tensor(obs[0], dtype=torch.float32, device=device).unsqueeze(0)
+            state_t = torch.tensor(extract_state(obs, all_vehicles), dtype=torch.float32, device=device).unsqueeze(0)
             image_t = transform(img).to(device).unsqueeze(0)
             states = torch.cat([states[:, 1:n_inputs], state_t.unsqueeze(1)], dim=1)
             images = torch.cat([images[:, 1:n_inputs], image_t.unsqueeze(1)], dim=1)
@@ -262,10 +268,18 @@ def main() -> None:
     device = torch.device("cuda" if torch.cuda.is_available() and not args.cpu else "cpu")
     torch.manual_seed(args.seed)
 
-    model = UNetForwardModel().to(device) if args.model == "unet" else BaseForwardModel().to(device)
-    model.load_state_dict(torch.load(args.checkpoint, map_location=device))
+    state_dict = torch.load(args.checkpoint, map_location=device, weights_only=True)
+    inferred_state_dim = state_dict["state_encoder.layers.0.weight"].shape[1] // 3
+    all_vehicles = inferred_state_dim > 5
+    model = (
+        UNetForwardModel(state_dim=inferred_state_dim).to(device)
+        if args.model == "unet"
+        else BaseForwardModel().to(device)
+    )
+    model.load_state_dict(state_dict)
     model.requires_grad_(False)
     model.eval()
+    print(f"Loaded {args.checkpoint} (state_dim={inferred_state_dim}, all_vehicles={all_vehicles})")
 
     scale = 2
     transform = T.Compose([
@@ -306,6 +320,7 @@ def main() -> None:
                 action_repeat=args.action_repeat,
                 device=device,
                 seed=ep_seed,
+                all_vehicles=all_vehicles,
                 display=display,
                 verbose=args.verbose,
             )

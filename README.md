@@ -124,13 +124,26 @@ Periodically during training, scripts save open-loop rollout frames to `images/`
 
 ### Model-Based Planning (CEM)
 
-`highway_fm/evaluation/plan_with_reward.py` runs closed-loop Cross-Entropy Method planning (`cem_planner`) on `highway-v0` using the `UNetwork` latent forward model (`highway_fm/models/forward_model_latent_with_reward_unet.py`) and the checkpoint in `data/models/forward_model_latent_with_reward_unet_sigmoid_n_steps=10-epochs=100.pth`:
+`highway_fm/evaluation/plan_with_reward.py` runs closed-loop Cross-Entropy Method planning (`cem_planner`) on `highway-v0` using the `UNetwork` latent forward model (`highway_fm/models/forward_model_latent_with_reward_unet.py`). It auto-detects `state_dim` (`5` ego-only or `25` all-5-vehicles) from the checkpoint:
 
 ```bash
-python -m highway_fm.evaluation.plan_with_reward
+python -m highway_fm.evaluation.plan_with_reward \
+  --checkpoint data/models/forward_model_latent_with_reward_unet_best.pth \
+  --episodes 10 --headless --compare-baselines
 ```
 
-At each planning step (`action_repeat = 3`), the planner rolls out `population = 50` candidate action sequences of length `horizon = 5`, selects the top `selection = 3` trajectories by predicted cumulative reward over `iterations = 10`, and executes the first action in `highway-v0`.
+At each planning step (`action_repeat = 3`), the planner rolls out `population = 50` (configurable) candidate action sequences of length `horizon = 5`, scores trajectories by survival-weighted predicted cumulative reward minus a crash penalty (`done` probability), and executes the best first action in `highway-v0`.
+
+### Training the Forward Model for CEM
+
+Collect a matching LMDB dataset and train `UNetForwardModel` with all-vehicle kinematics (`--all-vehicles`), foreground-weighted image loss (`--fg-weight 25.0`), and autoregressive rollout curriculum (`--ar-prob 0.6`):
+
+```bash
+python -m highway_fm.data.collect --split train_clean --num-samples 2500 --format lmdb --num-workers 4
+python -m highway_fm.training.train_fm_latent_with_reward \
+  --data-path data/train_clean.lmdb --model unet --all-vehicles \
+  --epochs 40 --n-steps 15 --ar-prob 0.6 --fg-weight 25.0 --no-wandb
+```
 
 ### Interactive World-Model Control (`pygame`)
 

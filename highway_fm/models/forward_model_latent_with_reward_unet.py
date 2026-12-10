@@ -125,24 +125,25 @@ class Decoder(nn.Module):
         return x # => torch.Size([2, 3, 64, 288])
     
 class ForwardModel(nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, state_dim: int = 5) -> None:
         super().__init__()
         self.n_inputs = 3
-        self.n_pred = 20-self.n_inputs
+        self.n_pred = 20 - self.n_inputs
         self.n_latent = 64
-        
-        self.hidden_channel = 256 
+        self.state_dim = state_dim
+
+        self.hidden_channel = 256
         self.hidden_dim = self.hidden_channel * 2 * 9
-        self.state_encoder = MLP(self.n_inputs*5, self.hidden_channel, self.hidden_dim, num_layers=3, slope=0.2, dropout=0.1)
+        self.state_encoder = MLP(self.n_inputs * self.state_dim, self.hidden_channel, self.hidden_dim, num_layers=3, slope=0.2, dropout=0.1)
         self.action_encoder = MLP(5, self.hidden_channel, self.hidden_dim, num_layers=3, slope=0.2, dropout=0.1) # one hot encode action
         self.latent_encoder = MLP(self.n_latent, self.hidden_channel, self.hidden_dim, num_layers=3, slope=0.2, dropout=0.1)
         self.img_encoder = Encoder(self.n_inputs, self.hidden_channel, dropout=0.1)
-        
+
         self.u_network = UNetwork(self.hidden_channel, dropout=0.1)
-        
+
         self.target_img_encoder = Encoder(1, self.hidden_channel, dropout=0.1)
         self.img_decoder = Decoder(self.hidden_channel, dropout=0.1)
-        self.state_decoder = MLP(self.hidden_dim, self.hidden_channel, 5, num_layers=3, slope=0.2, dropout=0.1)
+        self.state_decoder = MLP(self.hidden_dim, self.hidden_channel, self.state_dim, num_layers=3, slope=0.2, dropout=0.1)
         self.done_decoder = MLP(self.hidden_dim, self.hidden_channel, 1, num_layers=3, slope=0.2, dropout=0.1)
         self.latent_decoder = MLP(self.hidden_dim, self.hidden_channel, self.n_latent*2, num_layers=3, slope=0.2, dropout=0.1)
         self.reward_decoder = MLP(self.hidden_dim, self.hidden_channel, 1, num_layers=3, slope=0.2, dropout=0.1)
@@ -183,7 +184,7 @@ class ForwardModel(nn.Module):
         pred_reward = self.reward_decoder(hx.view(B, -1))
         pred_reward = torch.sigmoid(pred_reward)
         
-        pred_image = torch.sigmoid(pred_image + images[:, -1])
+        pred_image = torch.sigmoid(pred_image)
         pred_state = torch.clamp(pred_state + states[:, -1], min=-6, max=6)
         
         if kld_loss is not None:

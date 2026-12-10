@@ -120,10 +120,12 @@ class SampleDataset(Dataset):
         path: str,
         image_size: Tuple[int, int] = (128, 576),
         scale: int = 2,
+        all_vehicles: bool = False,
     ) -> None:
         self.h, self.w = image_size
         self.scale = scale
         self.path = path
+        self.all_vehicles = all_vehicles
         self.env: Optional[lmdb.Environment] = None
 
         self.transform = T.Compose([
@@ -177,8 +179,14 @@ class SampleDataset(Dataset):
         if reward is None:
             reward = np.zeros(len(data["done"]), dtype=np.float64)
 
+        raw_states = data["states"]
+        if self.all_vehicles:
+            states = raw_states.reshape(raw_states.shape[0], -1)
+        else:
+            states = raw_states[:, 0]
+
         return {
-            "states": data["states"][:, 0],
+            "states": states,
             "images": images,
             "actions": data["actions"],
             "speeds": data["speeds"],

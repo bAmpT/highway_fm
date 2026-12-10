@@ -24,16 +24,21 @@ from highway_fm.models.forward_model_latent_with_reward_unet import (
 from highway_fm.utils.training import get_lr, grad_norm, log_grad_norms, to_device
 
 
-def build_model(model_type: str) -> torch.nn.Module:
+def build_model(model_type: str, state_dim: int = 5) -> torch.nn.Module:
     if model_type == "unet":
-        return UNetForwardModel()
+        return UNetForwardModel(state_dim=state_dim)
     if model_type == "base":
         return BaseForwardModel()
     raise ValueError(f"Unknown model type: {model_type}")
 
 
+def weighted_image_loss(pred_images: torch.Tensor, gt_images: torch.Tensor, fg_weight: float = 25.0) -> torch.Tensor:
+    weights = 1.0 + fg_weight * (gt_images > 0.05).float()
+    return (weights * (pred_images - gt_images).pow(2)).mean()
+
+
 @torch.no_grad()
-def evaluate_open_loop(model, val_loader, device, n_inputs: int, n_steps: int, pos_weight=None):
+def evaluate_open_loop(model, val_loader, device, n_inputs: int, n_steps: int, pos_weight=None, fg_weight: float = 25.0):
     """Evaluate open-loop autoregressive rollout (matching CEM inference conditions)."""
     model.eval()
     totals = {
@@ -52,15 +57,16 @@ def evaluate_open_loop(model, val_loader, device, n_inputs: int, n_steps: int, p
 
     for sample in val_loader:
         sample = to_device(sample, device)
+        eval_steps = sample["states"].shape[1] - n_inputs
         pred_images, pred_states, pred_dones, pred_rewards = model.inference(
-            sample, action=None, n_steps=n_steps
+            sample, action=None, n_steps=eval_steps
         )
-        gt_images = sample["images"][:, n_inputs : n_inputs + n_steps]
-        gt_states = sample["states"][:, n_inputs : n_inputs + n_steps]
-        gt_dones = sample["done"][:, n_inputs : n_inputs + n_steps].unsqueeze(-1).float()
-        gt_rewards = sample["reward"][:, n_inputs : n_inputs + n_steps].unsqueeze(-1).float()
+        gt_images = sample["images"][:, n_inputs : n_inputs + eval_steps]
+        gt_states = sample["states"][:, n_inputs : n_inputs + eval_steps]
+        gt_dones = sample["done"][:, n_inputs : n_inputs + eval_steps].unsqueeze(-1).float()
+        gt_rewards = sample["reward"][:, n_inputs : n_inputs + eval_steps].unsqueeze(-1).float()
 
-        loss_images = F.mse_loss(pred_images, gt_images, reduction="mean")
+        loss_images = weighted_image_loss(pred_images, gt_images, fg_weight=fg_weight)
         loss_states = F.mse_loss(pred_states, gt_states, reduction="mean")
         loss_dones = F.binary_cross_entropy_with_logits(
             pred_dones, gt_dones, pos_weight=pos_weight, reduction="mean"
@@ -103,7 +109,8 @@ def train(args: argparse.Namespace) -> None:
     if use_wandb:
         wandb.init(project="highway_fm", name=args.run_name, config=vars(args))
 
-    full_dataset = SampleDataset(args.data_path)
+    full_dataset = SampleDataset(args.data_path, all_vehicles=args.all_vehicles)
+    state_dim = full_dataset[0]["states"].shape[-1]
     total_len = len(full_dataset)
     val_len = max(1, int(total_len * args.val_split)) if total_len > 10 else 0
     train_len = total_len - val_len
@@ -135,7 +142,7 @@ def train(args: argparse.Namespace) -> None:
         else None
     )
 
-    model = build_model(args.model).to(device)
+    model = build_model(args.model, state_dim=state_dim).to(device)
     if args.resume and os.path.exists(args.resume):
         model.load_state_dict(torch.load(args.resume, map_location=device), strict=False)
         print(f"Resumed weights from {args.resume}")
@@ -201,7 +208,7 @@ def train(args: argparse.Namespace) -> None:
             gt_dones = sample["done"][:, index : index + args.n_steps].unsqueeze(-1).float()
             gt_rewards = sample["reward"][:, index : index + args.n_steps].unsqueeze(-1).float()
 
-            loss_images = F.mse_loss(pred_images, gt_images, reduction="mean")
+            loss_images = weighted_image_loss(pred_images, gt_images, fg_weight=args.fg_weight)
             loss_states = F.mse_loss(pred_states, gt_states, reduction="mean")
             loss_dones = F.binary_cross_entropy_with_logits(
                 pred_dones, gt_dones, pos_weight=pos_weight, reduction="mean"
@@ -276,7 +283,8 @@ def train(args: argparse.Namespace) -> None:
 
         if val_loader is not None:
             val_metrics = evaluate_open_loop(
-                model, val_loader, device, args.n_inputs, args.n_steps, pos_weight=pos_weight
+                model, val_loader, device, args.n_inputs, args.n_steps,
+                pos_weight=pos_weight, fg_weight=args.fg_weight,
             )
             msg += (
                 f" | val_ar={val_metrics['loss']:.4f} "
@@ -323,6 +331,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--w-state", type=float, default=1.0, help="Weight for state MSE loss.")
     parser.add_argument("--w-done", type=float, default=1.0, help="Weight for done BCE loss.")
     parser.add_argument("--w-reward", type=float, default=2.0, help="Weight for reward MSE loss.")
+    parser.add_argument("--fg-weight", type=float, default=25.0, help="Extra weight on non-black foreground pixels.")
+    parser.add_argument("--all-vehicles", action="store_true", help="Use all 5 vehicles (25-dim state) instead of ego only.")
     parser.add_argument("--val-split", type=float, default=0.1, help="Validation split fraction.")
     parser.add_argument("--num-workers", type=int, default=4, help="DataLoader workers.")
     parser.add_argument("--seed", type=int, default=0, help="Random seed.")
