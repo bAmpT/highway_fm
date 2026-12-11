@@ -172,3 +172,9 @@ Run the LMDB dataset unit tests with:
 ```bash
 python -m unittest discover -s tests
 ```
+
+## Credits
+
+This project builds on [PPUU](https://github.com/Atcold/pytorch-PPUU) (*Model-Predictive Policy Learning with Uncertainty Regularization for Driving in Dense Traffic*, Henaff, Canziani & LeCun, ICLR 2019). The latent-variable forward model design and the model-based planning approach are based on that work. Thanks to the authors for releasing their code.
+
+The driving simulator is [highway-env](https://github.com/Farama-Foundation/HighwayEnv) by Edouard Leurent.
